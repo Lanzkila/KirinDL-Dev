@@ -1,0 +1,54 @@
+name: KirinDL Android CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kirindl-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+          cache: gradle
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          # setup-android v4 still defaults to the removed legacy `tools` package.
+          # Request only platform-tools; command-line tools are provided by the action.
+          packages: "platform-tools"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission
+        run: chmod +x gradlew
+
+      - name: Run Generic Debug Unit Tests
+        run: ./gradlew testGenericDebugUnitTest --stacktrace --no-daemon --no-configuration-cache
+
+      - name: Compile Generic Debug
+        run: ./gradlew assembleGenericDebug --stacktrace --no-daemon --no-configuration-cache

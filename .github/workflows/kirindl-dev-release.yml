@@ -1,0 +1,348 @@
+name: KirinDL Dev Pre-release
+run-name: ${{ inputs.run_title != '' && format('KirinDL Dev — {0}', inputs.run_title) || 'Publish KirinDL Dev Pre-release' }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_title:
+        description: "Optional title shown in the Actions run list"
+        required: false
+        default: ""
+        type: string
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/triggers/prerelease.trigger"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: kirindl-dev-prerelease
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, verify and publish Dev Pre-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+
+    steps:
+      - name: Checkout full source and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: "21"
+          distribution: "temurin"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+        with:
+          packages: "platform-tools"
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Grant execute permission
+        run: chmod +x gradlew
+
+      - name: Resolve next Dev version and enforce the 12-build limit
+        id: version
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TRIGGER_PATH: .github/triggers/prerelease.trigger
+        run: |
+          import json
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          version_text = Path("buildSrc/src/main/kotlin/Version.kt").read_text(encoding="utf-8")
+          match = re.search(
+              r"Version\.Stable\(\s*versionMajor\s*=\s*(\d+),"
+              r"\s*versionMinor\s*=\s*(\d+),"
+              r"\s*versionPatch\s*=\s*(\d+)",
+              version_text,
+              re.S,
+          )
+          if not match:
+              raise SystemExit("Could not read Stable base version from Version.kt")
+
+          major, minor, patch = map(int, match.groups())
+          base_version = f"{major}.{minor}.{patch}"
+          prefix = f"v{base_version}-dev-"
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          raw = subprocess.check_output(
+              ["gh", "api", f"repos/{repo}/releases?per_page=100"],
+              text=True,
+          )
+          releases = json.loads(raw)
+          numbers = []
+          for release in releases:
+              tag = release.get("tag_name", "")
+              if tag.startswith(prefix):
+                  suffix = tag[len(prefix):]
+                  if suffix.isdigit():
+                      numbers.append(int(suffix))
+
+          tags = subprocess.check_output(["git", "tag", "--list", f"{prefix}*"], text=True).splitlines()
+          for tag in tags:
+              suffix = tag[len(prefix):]
+              if suffix.isdigit():
+                  numbers.append(int(suffix))
+
+          next_number = max(numbers, default=0) + 1
+          trigger = Path(os.environ["TRIGGER_PATH"])
+          trigger_text = trigger.read_text(encoding="utf-8") if trigger.exists() else ""
+          allow_extended = re.search(r"(?m)^allow_over_12:\s*true\s*$", trigger_text) is not None
+          reason_match = re.search(r"(?m)^reason:\s*(.+?)\s*$", trigger_text)
+          extension_reason = reason_match.group(1).strip() if reason_match else ""
+          extended = allow_extended and len(extension_reason) >= 8
+
+          if next_number > 12 and not extended:
+              raise SystemExit(
+                  f"Dev series for {base_version} reached dev-12. "
+                  "For a persistent bug only, set allow_over_12: true and provide a meaningful reason: in prerelease.trigger."
+              )
+
+          version_name = f"{base_version}-dev-{next_number}"
+          tag_name = f"v{version_name}"
+          version_code = major * 100_000_000 + minor * 1_000_000 + patch * 10_000 + 400 + next_number
+          suffix = f"-dev-{next_number}"
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"base_version={base_version}\n")
+              out.write(f"version_name={version_name}\n")
+              out.write(f"tag_name={tag_name}\n")
+              out.write(f"dev_number={next_number}\n")
+              out.write(f"version_code={version_code}\n")
+              out.write(f"suffix={suffix}\n")
+
+          print(f"Next Dev release: {tag_name}")
+          print(f"Android versionCode: {version_code}")
+          print(f"Extended series enabled: {extended}")
+
+      - name: Prepare signing material (same secrets as Stable)
+        shell: bash
+        env:
+          KIRIN_KEYSTORE_BASE64: ${{ secrets.KIRIN_KEYSTORE_BASE64 }}
+          KIRIN_KEYSTORE_PASSWORD: ${{ secrets.KIRIN_KEYSTORE_PASSWORD }}
+          KIRIN_KEY_ALIAS: ${{ secrets.KIRIN_KEY_ALIAS }}
+          KIRIN_KEY_PASSWORD: ${{ secrets.KIRIN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for name in KIRIN_KEYSTORE_BASE64 KIRIN_KEYSTORE_PASSWORD KIRIN_KEY_ALIAS KIRIN_KEY_PASSWORD; do
+            if [[ -z "${!name:-}" ]]; then
+              echo "::error::$name is missing. Copy the exact Stable repository secret into KirinDL-Dev."
+              exit 1
+            fi
+          done
+
+          printf '%s' "$KIRIN_KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/kirin-release.jks"
+          chmod 600 "$GITHUB_WORKSPACE/kirin-release.jks"
+          printf 'keyAlias=%s\nkeyPassword=%s\nstoreFile=../kirin-release.jks\nstorePassword=%s\n' \
+            "$KIRIN_KEY_ALIAS" "$KIRIN_KEY_PASSWORD" "$KIRIN_KEYSTORE_PASSWORD" \
+            > "$GITHUB_WORKSPACE/keystore.properties"
+
+          keytool -list \
+            -keystore "$GITHUB_WORKSPACE/kirin-release.jks" \
+            -storepass "$KIRIN_KEYSTORE_PASSWORD" \
+            -alias "$KIRIN_KEY_ALIAS" >/dev/null
+          echo "Signing keystore is readable."
+
+      - name: Run Release unit tests
+        run: |
+          ./gradlew :app:testGenericReleaseUnitTest \
+            --stacktrace --no-daemon --no-configuration-cache
+
+      - name: Build signed Dev APKs with the Stable package identity
+        env:
+          DEV_NUMBER: ${{ steps.version.outputs.dev_number }}
+          DEV_SUFFIX: ${{ steps.version.outputs.suffix }}
+        run: |
+          ./gradlew assembleGenericPrerelease \
+            "-PkirinPrereleaseNumber=$DEV_NUMBER" \
+            "-PkirinPrereleaseSuffix=$DEV_SUFFIX" \
+            --stacktrace --no-daemon --no-configuration-cache
+
+      - name: Verify package, version, signature and Stable compatibility
+        id: verify
+        shell: bash
+        env:
+          DEV_VERSION: ${{ steps.version.outputs.version_name }}
+          DEV_NUMBER: ${{ steps.version.outputs.dev_number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK_DIR="app/build/outputs/apk/generic/prerelease"
+          BUILD_TOOLS_VERSION="$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -n 1)"
+          AAPT="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/aapt"
+          APKSIGNER="$ANDROID_HOME/build-tools/$BUILD_TOOLS_VERSION/apksigner"
+
+          REQUIRED_APKS=(
+            "KirinDL-$DEV_VERSION-universal.apk"
+            "KirinDL-$DEV_VERSION-arm64-v8a.apk"
+            "KirinDL-$DEV_VERSION-armeabi-v7a.apk"
+            "KirinDL-$DEV_VERSION-x86.apk"
+            "KirinDL-$DEV_VERSION-x86_64.apk"
+          )
+
+          for name in "${REQUIRED_APKS[@]}"; do
+            apk="$APK_DIR/$name"
+            [[ -s "$apk" ]] || {
+              echo "::error::Missing Dev APK: $name"
+              exit 1
+            }
+
+            badging="$("$AAPT" dump badging "$apk")"
+            package_id="$(printf '%s\n' "$badging" | sed -n "s/package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+            version_name="$(printf '%s\n' "$badging" | sed -n "s/.*versionName='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+
+            [[ "$package_id" == "com.kirin.downloader" ]] || {
+              echo "::error::Wrong package id in $name: $package_id"
+              exit 1
+            }
+            [[ "$version_name" == "$DEV_VERSION" ]] || {
+              echo "::error::Wrong versionName in $name: $version_name (expected $DEV_VERSION)"
+              exit 1
+            }
+            "$APKSIGNER" verify --verbose "$apk"
+          done
+
+          mkdir -p "$RUNNER_TEMP/stable-release"
+          gh release download --repo Lanzkila/KirinDL \
+            --pattern '*universal.apk' \
+            --dir "$RUNNER_TEMP/stable-release"
+          stable_apk="$(find "$RUNNER_TEMP/stable-release" -maxdepth 1 -type f -name '*universal.apk' | head -n 1)"
+          [[ -n "$stable_apk" ]] || {
+            echo "::error::Could not find the latest Stable Universal APK."
+            exit 1
+          }
+
+          stable_cert="$("$APKSIGNER" verify --print-certs "$stable_apk" | sed -n 's/.*Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+          dev_cert="$("$APKSIGNER" verify --print-certs "$APK_DIR/KirinDL-$DEV_VERSION-universal.apk" | sed -n 's/.*Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+
+          [[ -n "$stable_cert" && -n "$dev_cert" ]] || {
+            echo "::error::Unable to read signing certificate digest."
+            exit 1
+          }
+          [[ "$stable_cert" == "$dev_cert" ]] || {
+            echo "::error::Dev signing certificate does not match Stable. Publication blocked."
+            exit 1
+          }
+
+          echo "Verified package identity: com.kirin.downloader"
+          echo "Verified Dev version: $DEV_VERSION (sequence $DEV_NUMBER)"
+          echo "Verified Dev certificate matches the latest Stable APK."
+
+          (
+            cd "$APK_DIR"
+            sha256sum "${REQUIRED_APKS[@]}" > SHA256SUMS.txt
+          )
+          echo "apk_dir=$APK_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare Dev release notes
+        shell: python
+        env:
+          DEV_VERSION: ${{ steps.version.outputs.version_name }}
+          DEV_NUMBER: ${{ steps.version.outputs.dev_number }}
+          DEV_CODE: ${{ steps.version.outputs.version_code }}
+          RUNNER_TEMP: ${{ runner.temp }}
+        run: |
+          import os
+          import subprocess
+          from pathlib import Path
+
+          base = os.environ["DEV_VERSION"].rsplit("-dev-", 1)[0]
+          tags = subprocess.check_output(
+              ["git", "tag", "--list", f"v{base}-dev-*"],
+              text=True,
+          ).splitlines()
+          prior = sorted(tags, key=lambda value: int(value.rsplit("-", 1)[-1]))
+          previous_tag = prior[-1] if prior else None
+          rev_range = f"{previous_tag}..HEAD" if previous_tag else "HEAD"
+
+          raw = subprocess.check_output(
+              ["git", "log", rev_range, "--no-merges", "--date=short",
+               "--pretty=format:%h%x1f%ad%x1f%s"],
+              text=True,
+          )
+          lines = []
+          for line in raw.splitlines():
+              if not line.strip():
+                  continue
+              short_sha, day, subject = line.split("\x1f", 2)
+              if subject.startswith(("Trigger Kirin", "chore(changelog):")):
+                  continue
+              lines.append(f"- {subject} ({short_sha}, {day})")
+
+          if not lines:
+              lines = ["- Development snapshot for testing the current KirinDL source."]
+
+          notes = [
+              f"# KirinDL v{os.environ['DEV_VERSION']}",
+              "",
+              "### Pre-release testing build",
+              "",
+              f"- Stable baseline: {base}",
+              f"- Dev sequence: dev-{os.environ['DEV_NUMBER']}",
+              f"- Android versionCode: {os.environ['DEV_CODE']}",
+              f"- Commit: {os.environ.get('GITHUB_SHA', '')}",
+              "",
+              "## Changes under test",
+              "",
+              *lines,
+              "",
+              "## Compatibility checks",
+              "",
+              "- Package ID verified as com.kirin.downloader.",
+              "- Signing certificate verified against the latest Stable APK.",
+              "- Release unit tests passed before publication.",
+              "- SHA-256 checksums are attached.",
+              "- This is a Pre-release; it does not replace the Stable release.",
+          ]
+          path = Path(os.environ["RUNNER_TEMP"]) / "kirindl-dev-release-notes.md"
+          path.write_text("\n".join(notes) + "\n", encoding="utf-8")
+          print(f"Prepared {path}")
+
+      - name: Publish Pre-release directly to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.version.outputs.tag_name }}
+          name: KirinDL ${{ steps.version.outputs.version_name }} — Pre-release
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: false
+          overwrite_files: false
+          fail_on_unmatched_files: true
+          body_path: ${{ runner.temp }}/kirindl-dev-release-notes.md
+          files: |
+            ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-universal.apk
+            ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-arm64-v8a.apk
+            ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-armeabi-v7a.apk
+            ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-x86.apk
+            ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-x86_64.apk
+            ${{ steps.verify.outputs.apk_dir }}/SHA256SUMS.txt
+
+      - name: Remove signing material
+        if: always()
+        shell: bash
+        run: |
+          rm -f "$GITHUB_WORKSPACE/kirin-release.jks"
+          rm -f "$GITHUB_WORKSPACE/keystore.properties"

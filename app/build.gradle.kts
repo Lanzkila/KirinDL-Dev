@@ -1,0 +1,246 @@
+@file:Suppress("UnstableApiUsage")
+
+import java.io.FileInputStream
+import java.util.Properties
+
+plugins {
+    alias(libs.plugins.android.application)
+    alias(libs.plugins.kotlin.serialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.compose.compiler)
+    alias(libs.plugins.room)
+    alias(libs.plugins.ktfmt.gradle)
+    alias(libs.plugins.chaquopy)
+}
+
+val keystorePropertiesFile: File = rootProject.file("keystore.properties")
+
+val splitApks = !project.hasProperty("noSplits")
+
+val abiFilterList = (properties["ABI_FILTERS"] as String).split(';')
+
+val abiCodes = mapOf("armeabi-v7a" to 1, "arm64-v8a" to 2, "x86" to 3, "x86_64" to 4)
+
+val baseVersionName = currentVersion.name
+val currentVersionCode = currentVersion.code.toInt()
+val youtubedlAndroidRuntimeVersion = libs.versions.youtubedlAndroid.get()
+val pythonRuntimeVersion = "3.11"
+
+val prereleaseNumber = providers.gradleProperty("kirinPrereleaseNumber").orNull?.toIntOrNull() ?: 0
+val prereleaseVersionSuffix =
+    providers.gradleProperty("kirinPrereleaseSuffix").orNull?.takeIf {
+        it.matches(Regex("-dev-[0-9]+"))
+    } ?: if (prereleaseNumber > 0) "-dev-$prereleaseNumber" else "-dev-local"
+
+android {
+    compileSdk = 37
+
+    signingConfigs {
+        create("kirinDebug") {
+            keyAlias = "kirin-debug"
+            keyPassword = "kirindebug"
+            storeFile = file("keystore/kirin-debug.jks")
+            storePassword = "kirindebug"
+        }
+
+        if (keystorePropertiesFile.exists()) {
+            val keystoreProperties = Properties()
+            keystoreProperties.load(FileInputStream(keystorePropertiesFile))
+            create("githubPublish") {
+                keyAlias = keystoreProperties["keyAlias"].toString()
+                keyPassword = keystoreProperties["keyPassword"].toString()
+                storeFile = file(keystoreProperties["storeFile"]!!)
+                storePassword = keystoreProperties["storePassword"].toString()
+            }
+        }
+    }
+
+    buildFeatures { buildConfig = true }
+
+    defaultConfig {
+        applicationId = "com.kirin.downloader"
+        minSdk = 24
+        targetSdk = 37
+        versionCode = 302_060_400
+        check(versionCode == currentVersionCode)
+
+        versionName = baseVersionName
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        vectorDrawables { useSupportLibrary = true }
+        manifestPlaceholders["appLabel"] = "@string/app_name"
+        buildConfigField(
+            "String",
+            "YOUTUBEDL_ANDROID_RUNTIME_VERSION",
+            "\"$youtubedlAndroidRuntimeVersion\"",
+        )
+        buildConfigField("String", "PYTHON_RUNTIME_VERSION", "\"$pythonRuntimeVersion\"")
+
+        ndk {
+            abiFilters +=
+                if (splitApks) {
+                    listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+                } else {
+                    abiFilterList
+                }
+        }
+
+        if (splitApks) {
+            splits {
+                abi {
+                    isEnable = true
+                    reset()
+                    include("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+                    isUniversalApk = true
+                }
+            }
+        }
+    }
+
+    room { schemaDirectory("$projectDir/schemas") }
+    ksp { arg("room.incremental", "true") }
+
+    androidComponents {
+        onVariants { variant ->
+            variant.outputs.forEach { output ->
+                val name =
+                    if (splitApks) {
+                        output.filters
+                            .find {
+                                it.filterType ==
+                                    com.android.build.api.variant.FilterConfiguration.FilterType.ABI
+                            }
+                            ?.identifier
+                    } else {
+                        abiFilterList.firstOrNull()
+                    }
+
+                val baseAbiCode = abiCodes[name]
+                val isPrerelease = variant.buildType == "prerelease"
+
+                val abiOffset = baseAbiCode ?: 0
+                val devOffset = if (isPrerelease) prereleaseNumber else 0
+                output.versionCode.set(abiOffset + (output.versionCode.get() ?: 0) + devOffset)
+
+                val outputVersionName =
+                    if (isPrerelease) "${baseVersionName}${prereleaseVersionSuffix}" else baseVersionName
+                output.outputFileName.set("KirinDL-${outputVersionName}-${name ?: "universal"}.apk")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
+
+            if (keystorePropertiesFile.exists()) {
+                signingConfig = signingConfigs.getByName("githubPublish")
+            }
+        }
+
+        debug {
+            signingConfig = signingConfigs.getByName("kirinDebug")
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
+
+        create("prerelease") {
+            initWith(getByName("release"))
+            versionNameSuffix = prereleaseVersionSuffix
+            matchingFallbacks += listOf("release")
+        }
+    }
+
+    flavorDimensions += "publishChannel"
+
+    productFlavors {
+        create("generic") {
+            dimension = "publishChannel"
+            isDefault = true
+        }
+    }
+
+    lint { disable.addAll(listOf("MissingTranslation", "ExtraTranslation", "MissingQuantity")) }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_21
+        targetCompatibility = JavaVersion.VERSION_21
+    }
+
+    packaging {
+        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+        jniLibs { useLegacyPackaging = true }
+    }
+    androidResources { generateLocaleConfig = true }
+
+    namespace = "com.junkfood.seal"
+
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            it.testLogging {
+                events("passed", "failed", "skipped")
+                exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+            }
+            it.jvmArgs(
+                "--add-opens=java.base/java.lang=ALL-UNNAMED",
+                "--add-opens=java.base/java.util=ALL-UNNAMED",
+                "--add-opens=java.base/java.io=ALL-UNNAMED",
+                "--add-opens=java.base/java.net=ALL-UNNAMED",
+                "--add-opens=java.base/java.security=ALL-UNNAMED",
+                "--add-opens=java.base/java.text=ALL-UNNAMED",
+                "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
+                "--add-opens=java.desktop/java.awt.font=ALL-UNNAMED",
+                "--add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED",
+            )
+        }
+    }
+}
+
+chaquopy {
+    defaultConfig {
+        version = pythonRuntimeVersion
+        pip {
+            install("requests==2.32.5")
+            // install("instaloader==4.15") // disabled; Gallery-DL handles Instagram extraction
+        }
+    }
+}
+
+ktfmt { kotlinLangStyle() }
+
+kotlin {
+    jvmToolchain(21)
+
+    compilerOptions { freeCompilerArgs.add("-opt-in=kotlin.RequiresOptIn") }
+}
+
+dependencies {
+    implementation(project(":color"))
+    implementation(libs.bundles.core)
+    implementation(libs.androidx.lifecycle.runtimeCompose)
+    implementation(platform(libs.androidx.compose.bom))
+    implementation(libs.bundles.androidxCompose)
+    implementation(libs.coil.kt.compose)
+    implementation(libs.coil.kt.network.okhttp)
+    implementation(libs.kotlinx.serialization.json)
+    implementation(libs.koin.android)
+    implementation(libs.koin.compose)
+    implementation(libs.room.runtime)
+    implementation(libs.room.ktx)
+    ksp(libs.room.compiler)
+    implementation(libs.okhttp)
+    implementation(libs.bundles.youtubedlAndroid)
+    implementation(libs.mmkv)
+    implementation(libs.androidx.documentfile)
+    implementation("androidx.webkit:webkit:1.16.0")
+    testImplementation(libs.junit4)
+    testImplementation("org.robolectric:robolectric:4.17")
+    androidTestImplementation(libs.androidx.test.ext)
+    androidTestImplementation(libs.androidx.test.espresso.core)
+    implementation(libs.androidx.compose.ui.tooling)
+}
