@@ -18,6 +18,7 @@ import com.junkfood.seal.App
 import com.junkfood.seal.App.Companion.context
 import com.junkfood.seal.util.PreferenceUtil.getInt
 import com.junkfood.seal.util.PreferenceUtil.getLong
+import com.junkfood.seal.util.PreferenceUtil.updateInt
 import com.junkfood.seal.util.PreferenceUtil.updateLong
 import com.yausername.youtubedl_android.YoutubeDL
 import java.io.File
@@ -203,6 +204,15 @@ object UpdateUtil {
         val prefs = context.getSharedPreferences(APP_UPDATE_PREFS, Context.MODE_PRIVATE)
         val previous = prefs.getString(KEY_LAST_INSTALLED_VERSION, null)
         if (previous == installed) return false
+
+        // Select the matching update repository when the installed app crosses
+        // between a Stable build and a Dev build. Preserve the user's channel
+        // choice when updating within the same channel.
+        val previousIsDev = previous?.toVersionOrNull() is Version.DevPatch
+        val installedIsDev = installed.toVersionOrNull() is Version.DevPatch
+        if (previous == null || previousIsDev != installedIsDev) {
+            UPDATE_CHANNEL.updateInt(if (installedIsDev) PRE_RELEASE else STABLE)
+        }
 
         prefs.edit()
             .putString(KEY_LAST_INSTALLED_VERSION, installed)
