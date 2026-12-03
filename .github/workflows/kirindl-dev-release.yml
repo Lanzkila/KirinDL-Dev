@@ -65,6 +65,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           TRIGGER_PATH: .github/triggers/prerelease.trigger
+          DEV_VERSION_FILE: buildSrc/src/main/kotlin/Version.kt
         run: |
           import json
           import os
@@ -72,7 +73,9 @@ jobs:
           import subprocess
           from pathlib import Path
 
-          version_text = Path("buildSrc/src/main/kotlin/Version.kt").read_text(encoding="utf-8")
+          # Resolve the base version from this Dev repository's own source tree.
+          version_file = Path(os.environ["DEV_VERSION_FILE"])
+          version_text = version_file.read_text(encoding="utf-8")
           match = re.search(
               r"Version\.Stable\(\s*versionMajor\s*=\s*(\d+),"
               r"\s*versionMinor\s*=\s*(\d+),"
@@ -81,7 +84,9 @@ jobs:
               re.S,
           )
           if not match:
-              raise SystemExit("Could not read Stable base version from Version.kt")
+              raise SystemExit(
+                  f"Could not read the base version from this Dev repository's {version_file}"
+              )
 
           major, minor, patch = map(int, match.groups())
           base_version = f"{major}.{minor}.{patch}"
@@ -134,6 +139,7 @@ jobs:
               out.write(f"version_code={version_code}\n")
               out.write(f"suffix={suffix}\n")
 
+          print(f"Dev repository base version: {base_version}")
           print(f"Next Dev release: {tag_name}")
           print(f"Android versionCode: {version_code}")
           print(f"Extended series enabled: {extended}")
