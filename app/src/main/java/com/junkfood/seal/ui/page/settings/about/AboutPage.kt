@@ -74,11 +74,11 @@ import com.junkfood.seal.util.UpdateUtil
 import com.junkfood.seal.util.makeToast
 import kotlinx.coroutines.launch
 
-private const val releaseURL = "https://github.com/Lanzkila/KirinDL/releases"
-private const val repoUrl = "https://github.com/Lanzkila/KirinDL/blob/main/README.md"
+private const val releaseURL = "https://github.com/Lanzkila/KirinDL-Dev/releases"
+private const val repoUrl = "https://github.com/Lanzkila/KirinDL-Dev/blob/main/README.md"
 const val weblate = "https://hosted.weblate.org/engage/seal/"
 const val YtdlpRepository = "https://github.com/yt-dlp/yt-dlp"
-private const val githubIssueUrl = "https://github.com/Lanzkila/KirinDL/issues"
+private const val githubIssueUrl = "https://github.com/Lanzkila/KirinDL-Dev/issues"
 private const val telegramChannelUrl = ""
 private const val youtubeChannelUrl = ""
 private const val websiteUrl = ""
@@ -497,7 +497,7 @@ fun AutoUpdateUnavailableDialog(onDismissRequest: () -> Unit = {}) {
         val startIndex = text.indexOf(hyperLinkText)
         val endIndex = startIndex + hyperLinkText.length
         addUrlAnnotation(
-            UrlAnnotation("https://github.com/Lanzkila/KirinDL/releases/latest"),
+            UrlAnnotation("https://github.com/Lanzkila/KirinDL-Dev/releases/latest"),
             start = startIndex,
             end = endIndex,
         )
