@@ -9,9 +9,11 @@ on:
         required: false
         default: ""
         type: string
-  # The Dev-only trigger file is being installed in this repository.
-  # The push trigger is enabled in a follow-up commit, so creating the file
-  # itself cannot accidentally publish a Pre-release.
+  push:
+    branches:
+      - main
+    paths:
+      - ".github/triggers/prerelease.trigger"
 
 permissions:
   contents: write
