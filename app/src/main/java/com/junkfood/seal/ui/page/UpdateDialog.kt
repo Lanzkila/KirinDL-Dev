@@ -53,7 +53,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val KIRIN_RELEASES_URL = "https://github.com/Lanzkila/KirinDL/releases"
+private const val KIRIN_RELEASES_URL = "https://github.com/Lanzkila/KirinDL-Dev/releases"
 private val releaseLinkPattern =
     Regex("""\[([^\]]+)]\((https?://[^)]+)\)|(https?://\S+)""")
 private val releaseVersionPattern =
