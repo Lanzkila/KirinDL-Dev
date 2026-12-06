@@ -175,7 +175,7 @@ jobs:
           ./gradlew :app:testGenericReleaseUnitTest \
             --stacktrace --no-daemon --no-configuration-cache
 
-      - name: Build signed Dev APKs with the Stable package identity
+      - name: Build signed Dev APKs with the Dev package identity
         env:
           DEV_NUMBER: ${{ steps.version.outputs.dev_number }}
           DEV_SUFFIX: ${{ steps.version.outputs.suffix }}
