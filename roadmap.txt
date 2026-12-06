@@ -6,9 +6,10 @@
        KIRIN_DEV_KEYSTORE_BASE64 and KIRIN_DEV_KEYSTORE_PASSWORD.
 [DONE] Dev application identity separated as com.kirin.downloader.dev.
 [DONE] Dev package and APK signing verification no longer depend on Stable signing.
-[WIP] Correct the Pre-release unit-test task and persist generated release notes.
-[TODO] Run Dev Pre-release unit tests, build all five APK variants and verify signatures.
-[TODO] Publish v3.2.6-dev-1 only after all validation steps pass.
+[DONE] Use the CI-verified Generic Debug unit-test task before compiling the Dev variant.
+[DONE] Keep generated versioned release notes in the Dev-local release-notes/ folder.
+[WIP] Re-run the Dev Pre-release pipeline; build all five APK variants and verify package/version/signatures.
+[TODO] Publish v3.2.6-dev-1 only after every validation step passes.
 
 ## Version source
 
