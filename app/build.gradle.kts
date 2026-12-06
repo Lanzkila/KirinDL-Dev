@@ -150,7 +150,9 @@ android {
 
         create("prerelease") {
             initWith(getByName("release"))
+            applicationIdSuffix = ".dev"
             versionNameSuffix = prereleaseVersionSuffix
+            manifestPlaceholders["appLabel"] = "KirinDL Dev"
             matchingFallbacks += listOf("release")
         }
     }
