@@ -11,7 +11,7 @@
 
 The Dev release workflow reads `buildSrc/src/main/kotlin/Version.kt` from this repository's own checkout as its Dev base-version source. Keep this Dev-local copy aligned with the Stable base version at the start of a development cycle. Do not read or modify the Stable repository's source path to calculate Dev release numbers.
 
-The Dev workflow reads its trigger only from this repository's `.github/triggers/prerelease.trigger`. It does not use the Stable repository's release trigger or Stable release-notes directory.
+The Dev workflow reads its trigger only from this repository's `.github/triggers/prerelease.trigger`. It writes permanent versioned notes to this repository's `release-notes/vX.Y.Z-dev-N.md` files. It does not use the Stable repository's release trigger or Stable release-notes directory.
 
 For Stable X.Y.Z, publish:
 
