@@ -73,27 +73,31 @@ jobs:
           import subprocess
           from pathlib import Path
 
+          # Resolve the base version from this Dev repository's own source tree.
           version_file = Path(os.environ["DEV_VERSION_FILE"])
           version_text = version_file.read_text(encoding="utf-8")
           match = re.search(
-              r"Version\\.Stable\\(\\s*versionMajor\\s*=\\s*(\\d+),"
-              r"\\s*versionMinor\\s*=\\s*(\\d+),"
-              r"\\s*versionPatch\\s*=\\s*(\\d+)",
+              r"Version\.Stable\(\s*versionMajor\s*=\s*(\d+),"
+              r"\s*versionMinor\s*=\s*(\d+),"
+              r"\s*versionPatch\s*=\s*(\d+)",
               version_text,
               re.S,
           )
           if not match:
-              raise SystemExit(f"Could not read Dev base version from {version_file}")
+              raise SystemExit(
+                  f"Could not read the base version from this Dev repository's {version_file}"
+              )
 
           major, minor, patch = map(int, match.groups())
           base_version = f"{major}.{minor}.{patch}"
           prefix = f"v{base_version}-dev-"
           repo = os.environ["GITHUB_REPOSITORY"]
 
-          releases = json.loads(subprocess.check_output(
+          raw = subprocess.check_output(
               ["gh", "api", f"repos/{repo}/releases?per_page=100"],
               text=True,
-          ))
+          )
+          releases = json.loads(raw)
           numbers = []
           for release in releases:
               tag = release.get("tag_name", "")
@@ -102,27 +106,24 @@ jobs:
                   if suffix.isdigit():
                       numbers.append(int(suffix))
 
-          tags = subprocess.check_output(
-              ["git", "tag", "--list", f"{prefix}*"], text=True
-          ).splitlines()
+          tags = subprocess.check_output(["git", "tag", "--list", f"{prefix}*"], text=True).splitlines()
           for tag in tags:
               suffix = tag[len(prefix):]
               if suffix.isdigit():
                   numbers.append(int(suffix))
 
           next_number = max(numbers, default=0) + 1
-          trigger_text = Path(os.environ["TRIGGER_PATH"]).read_text(encoding="utf-8")
-          allow_extended = re.search(
-              r"(?m)^allow_over_12:\\s*true\\s*$", trigger_text
-          ) is not None
-          reason_match = re.search(r"(?m)^reason:\\s*(.+?)\\s*$", trigger_text)
+          trigger = Path(os.environ["TRIGGER_PATH"])
+          trigger_text = trigger.read_text(encoding="utf-8") if trigger.exists() else ""
+          allow_extended = re.search(r"(?m)^allow_over_12:\s*true\s*$", trigger_text) is not None
+          reason_match = re.search(r"(?m)^reason:\s*(.+?)\s*$", trigger_text)
           extension_reason = reason_match.group(1).strip() if reason_match else ""
           extended = allow_extended and len(extension_reason) >= 8
 
           if next_number > 12 and not extended:
               raise SystemExit(
                   f"Dev series for {base_version} reached dev-12. "
-                  "For a persistent bug only, set allow_over_12: true and add a meaningful reason."
+                  "For a persistent bug only, set allow_over_12: true and provide a meaningful reason: in prerelease.trigger."
               )
 
           version_name = f"{base_version}-dev-{next_number}"
@@ -131,16 +132,17 @@ jobs:
           suffix = f"-dev-{next_number}"
 
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"base_version={base_version}\\n")
-              out.write(f"version_name={version_name}\\n")
-              out.write(f"tag_name={tag_name}\\n")
-              out.write(f"dev_number={next_number}\\n")
-              out.write(f"version_code={version_code}\\n")
-              out.write(f"suffix={suffix}\\n")
+              out.write(f"base_version={base_version}\n")
+              out.write(f"version_name={version_name}\n")
+              out.write(f"tag_name={tag_name}\n")
+              out.write(f"dev_number={next_number}\n")
+              out.write(f"version_code={version_code}\n")
+              out.write(f"suffix={suffix}\n")
 
-          print(f"Dev baseline: {base_version}")
+          print(f"Dev repository base version: {base_version}")
           print(f"Next Dev release: {tag_name}")
           print(f"Android versionCode: {version_code}")
+          print(f"Extended series enabled: {extended}")
 
       - name: Prepare Dev-only signing material
         shell: bash
@@ -158,19 +160,19 @@ jobs:
 
           printf '%s' "$KIRIN_DEV_KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/kirin-dev-release.jks"
           chmod 600 "$GITHUB_WORKSPACE/kirin-dev-release.jks"
-          printf 'keyAlias=kirindl-dev\\nkeyPassword=%s\\nstoreFile=../kirin-dev-release.jks\\nstorePassword=%s\\n' \\
-            "$KIRIN_DEV_KEYSTORE_PASSWORD" "$KIRIN_DEV_KEYSTORE_PASSWORD" \\
+          printf 'keyAlias=kirindl-dev\nkeyPassword=%s\nstoreFile=../kirin-dev-release.jks\nstorePassword=%s\n' \
+            "$KIRIN_DEV_KEYSTORE_PASSWORD" "$KIRIN_DEV_KEYSTORE_PASSWORD" \
             > "$GITHUB_WORKSPACE/keystore.properties"
 
-          keytool -list \\
-            -keystore "$GITHUB_WORKSPACE/kirin-dev-release.jks" \\
-            -storepass "$KIRIN_DEV_KEYSTORE_PASSWORD" \\
+          keytool -list \
+            -keystore "$GITHUB_WORKSPACE/kirin-dev-release.jks" \
+            -storepass "$KIRIN_DEV_KEYSTORE_PASSWORD" \
             -alias "kirindl-dev" >/dev/null
           echo "Dev signing keystore and fixed alias are valid."
 
       - name: Run shared-source unit tests (Generic Debug)
         run: |
-          ./gradlew :app:testGenericDebugUnitTest \\
+          ./gradlew testGenericDebugUnitTest \
             --stacktrace --no-daemon --no-configuration-cache
 
       - name: Build signed Dev APKs with the Dev package identity
@@ -178,9 +180,9 @@ jobs:
           DEV_NUMBER: ${{ steps.version.outputs.dev_number }}
           DEV_SUFFIX: ${{ steps.version.outputs.suffix }}
         run: |
-          ./gradlew :app:assembleGenericPrerelease \\
-            "-PkirinPrereleaseNumber=$DEV_NUMBER" \\
-            "-PkirinPrereleaseSuffix=$DEV_SUFFIX" \\
+          ./gradlew assembleGenericPrerelease \
+            "-PkirinPrereleaseNumber=$DEV_NUMBER" \
+            "-PkirinPrereleaseSuffix=$DEV_SUFFIX" \
             --stacktrace --no-daemon --no-configuration-cache
 
       - name: Verify package, version and Dev signature
@@ -213,8 +215,8 @@ jobs:
             }
 
             badging="$("$AAPT" dump badging "$apk")"
-            package_id="$(printf '%s\\n' "$badging" | sed -n "s/package: name='\\\\([^']*\\\\)'.*/\\\\1/p" | head -n 1)"
-            version_name="$(printf '%s\\n' "$badging" | sed -n "s/.*versionName='\\\\([^']*\\\\)'.*/\\\\1/p" | head -n 1)"
+            package_id="$(printf '%s\n' "$badging" | sed -n "s/package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
+            version_name="$(printf '%s\n' "$badging" | sed -n "s/.*versionName='\\([^']*\\)'.*/\\1/p" | head -n 1)"
 
             [[ "$package_id" == "com.kirin.downloader.dev" ]] || {
               echo "::error::Wrong Dev package id in $name: $package_id"
@@ -275,17 +277,17 @@ jobs:
                "--pretty=format:%h%x1f%ad%x1f%s"],
               text=True,
           )
-          changes = []
+          lines = []
           for line in raw.splitlines():
               if not line.strip():
                   continue
-              short_sha, day, subject = line.split("\\x1f", 2)
+              short_sha, day, subject = line.split("\x1f", 2)
               if subject.startswith(("Trigger Kirin", "chore(changelog):")):
                   continue
-              changes.append(f"- {subject} ({short_sha}, {day})")
+              lines.append(f"- {subject} ({short_sha}, {day})")
 
-          if not changes:
-              changes = ["- Development snapshot for testing the current KirinDL source."]
+          if not lines:
+              lines = ["- Development snapshot for testing the current KirinDL source."]
 
           notes = [
               f"# KirinDL v{os.environ['DEV_VERSION']}",
@@ -299,20 +301,20 @@ jobs:
               "",
               "## Changes under test",
               "",
-              *changes,
+              *lines,
               "",
-              "## Verification",
+              "## Compatibility checks",
               "",
-              "- Shared-source unit tests passed using the Generic Debug variant.",
-              "- All five APK variants were built with the Dev package identity.",
-              "- All APK variants were verified with the Dev signing certificate.",
+              "- Package ID verified as com.kirin.downloader.dev.",
+              "- Dev signing certificate verified across all ABI APK variants.",
+              "- Shared-source unit tests passed using the CI-verified Generic Debug task.",
               "- SHA-256 checksums are attached.",
-              "- This is a Pre-release and does not replace the Stable release.",
+              "- This is a Pre-release; it does not replace the Stable release.",
           ]
           notes_dir = Path("release-notes")
           notes_dir.mkdir(parents=True, exist_ok=True)
           path = notes_dir / f"v{os.environ['DEV_VERSION']}.md"
-          path.write_text("\\n".join(notes) + "\\n", encoding="utf-8")
+          path.write_text("\n".join(notes) + "\n", encoding="utf-8")
           print(f"Prepared Dev release notes: {path}")
 
       - name: Save Dev release notes in repository
@@ -326,6 +328,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+          # Rebase onto the current main head before committing the generated notes.
           git fetch origin main
           git rebase origin/main
           git add "$NOTES_PATH"
@@ -351,7 +354,6 @@ jobs:
           files: |
             ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-universal.apk
             ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-arm64-v8a.apk
-            ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-armeabi-v7a.apk
             ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-armeabi-v7a.apk
             ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-x86.apk
             ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-x86_64.apk
