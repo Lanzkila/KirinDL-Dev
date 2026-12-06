@@ -1,3 +1,8 @@
+// KirinDL-Dev base-version source of truth.
+// Keep this Stable baseline aligned with the Stable repository.
+// The Dev release workflow appends -dev-N through the prerelease build type;
+// do not place a Dev suffix in currentVersion here.
+
 sealed class Version(val major: Int, val minor: Int, val patch: Int, val build: Int = 0) {
     abstract val name: String
     abstract val code: Long
