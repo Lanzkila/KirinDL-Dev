@@ -258,7 +258,6 @@ jobs:
           DEV_VERSION: ${{ steps.version.outputs.version_name }}
           DEV_NUMBER: ${{ steps.version.outputs.dev_number }}
           DEV_CODE: ${{ steps.version.outputs.version_code }}
-          GITHUB_WORKSPACE: ${{ github.workspace }}
         run: |
           import os
           import subprocess
@@ -312,7 +311,7 @@ jobs:
               "- SHA-256 checksums are attached.",
               "- This is a Pre-release; it does not replace the Stable release.",
           ]
-          notes_dir = Path(os.environ["GITHUB_WORKSPACE"]) / "release-notes"
+          notes_dir = Path("release-notes")
           notes_dir.mkdir(parents=True, exist_ok=True)
           path = notes_dir / f"v{os.environ['DEV_VERSION']}.md"
           path.write_text("\n".join(notes) + "\n", encoding="utf-8")
