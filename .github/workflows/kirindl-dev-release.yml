@@ -230,18 +230,13 @@ jobs:
             "$APKSIGNER" verify --verbose "$apk"
             # apksigner may write certificate details to stderr on some build-tools versions.
             cert_output="$("$APKSIGNER" verify --print-certs "$apk" 2>&1)"
-            dev_cert="$(printf '%s\\n' "$cert_output" \\
-              | grep -i -m 1 'certificate SHA-256 digest:' \\
-              | sed -E 's/.*certificate SHA-256 digest:[[:space:]]*//I' \\
-              | tr -d '[:space:]:' \\
-              | tr '[:lower:]' '[:upper:]')"
+            dev_cert="$(printf '%s\n' "$cert_output" | grep -i -m 1 'certificate SHA-256 digest:' | sed -E 's/.*certificate SHA-256 digest:[[:space:]]*//I' | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')"
 
             if [[ ! "$dev_cert" =~ ^[A-F0-9]{64}$ ]]; then
               echo "::error::Unable to read a valid SHA-256 signing certificate for $name"
-              printf '%s\\n' "$cert_output" | grep -i 'certificate' || true
+              printf '%s\n' "$cert_output" | grep -i 'certificate' || true
               exit 1
             fi
-
             if [[ -z "$EXPECTED_DEV_CERT" ]]; then
               EXPECTED_DEV_CERT="$dev_cert"
             elif [[ "$dev_cert" != "$EXPECTED_DEV_CERT" ]]; then
