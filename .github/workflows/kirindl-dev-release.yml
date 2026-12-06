@@ -170,9 +170,9 @@ jobs:
             -alias "kirindl-dev" >/dev/null
           echo "Dev signing keystore and fixed alias are valid."
 
-      - name: Run Release unit tests
+      - name: Run Dev Pre-release unit tests
         run: |
-          ./gradlew :app:testGenericReleaseUnitTest \
+          ./gradlew :app:testGenericPrereleaseUnitTest \
             --stacktrace --no-daemon --no-configuration-cache
 
       - name: Build signed Dev APKs with the Dev package identity
@@ -258,7 +258,7 @@ jobs:
           DEV_VERSION: ${{ steps.version.outputs.version_name }}
           DEV_NUMBER: ${{ steps.version.outputs.dev_number }}
           DEV_CODE: ${{ steps.version.outputs.version_code }}
-          RUNNER_TEMP: ${{ runner.temp }}
+          GITHUB_WORKSPACE: ${{ github.workspace }}
         run: |
           import os
           import subprocess
@@ -312,9 +312,34 @@ jobs:
               "- SHA-256 checksums are attached.",
               "- This is a Pre-release; it does not replace the Stable release.",
           ]
-          path = Path(os.environ["RUNNER_TEMP"]) / "kirindl-dev-release-notes.md"
+          notes_dir = Path(os.environ["GITHUB_WORKSPACE"]) / "release-notes"
+          notes_dir.mkdir(parents=True, exist_ok=True)
+          path = notes_dir / f"v{os.environ['DEV_VERSION']}.md"
           path.write_text("\n".join(notes) + "\n", encoding="utf-8")
-          print(f"Prepared {path}")
+          print(f"Prepared Dev release notes: {path}")
+
+      - name: Save Dev release notes in repository
+        shell: bash
+        env:
+          DEV_VERSION: ${{ steps.version.outputs.version_name }}
+        run: |
+          set -euo pipefail
+          NOTES_PATH="release-notes/v$DEV_VERSION.md"
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          # Rebase onto the current main head before committing the generated notes.
+          git fetch origin main
+          git rebase origin/main
+          git add "$NOTES_PATH"
+
+          if git diff --cached --quiet; then
+            echo "Dev release notes are already up to date: $NOTES_PATH"
+          else
+            git commit -m "docs(dev): add release notes for v$DEV_VERSION"
+            git push origin HEAD:main
+          fi
 
       - name: Publish Pre-release directly to GitHub Releases
         uses: softprops/action-gh-release@v2
@@ -326,7 +351,7 @@ jobs:
           make_latest: false
           overwrite_files: false
           fail_on_unmatched_files: true
-          body_path: ${{ runner.temp }}/kirindl-dev-release-notes.md
+          body_path: release-notes/v${{ steps.version.outputs.version_name }}.md
           files: |
             ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-universal.apk
             ${{ steps.verify.outputs.apk_dir }}/KirinDL-${{ steps.version.outputs.version_name }}-arm64-v8a.apk
