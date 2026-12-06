@@ -1,0 +1,17 @@
+# KirinDL-Dev Roadmap
+
+## Release pipeline
+
+[DONE] Dedicated Dev signing keystore configured through two Secrets:
+       KIRIN_DEV_KEYSTORE_BASE64 and KIRIN_DEV_KEYSTORE_PASSWORD.
+[DONE] Dev application identity separated as com.kirin.downloader.dev.
+[DONE] Dev package and APK signing verification no longer depend on Stable signing.
+[WIP] Correct the Pre-release unit-test task and persist generated release notes.
+[TODO] Run Dev Pre-release unit tests, build all five APK variants and verify signatures.
+[TODO] Publish v3.2.6-dev-1 only after all validation steps pass.
+
+## Version source
+
+[DONE] Keep the Dev baseline in buildSrc/src/main/kotlin/Version.kt.
+[DONE] The release workflow reads Version.kt from the Dev repository checkout.
+[TODO] Keep the Dev baseline synchronized when Stable starts a new version cycle.
