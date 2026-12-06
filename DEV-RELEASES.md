@@ -26,29 +26,31 @@ The normal limit is 12 Dev releases per Stable base version. Continue past 12 on
 
 After testing is complete, incorporate the tested source changes into the Stable repository and release the next Stable version. The next development cycle starts from that new Stable version at dev-1.
 
-## Android installation compatibility
+## Android installation identity
 
-Every Dev APK must retain:
+Every Dev APK uses:
 
-- Application ID: com.kirin.downloader
-- The exact same release keystore, key alias, store password and key password as Stable.
-- The normal Release signing configuration.
-- The same app data namespace and package identity as Stable.
+- Application ID: `com.kirin.downloader.dev`
+- App label: `KirinDL Dev`
+- A Dev-only signing keystore, independent from the Stable keystore.
+- The normal Release signing configuration with the Dev keystore.
 
-Only the version name and version code distinguish Dev builds. Never add an application ID suffix, rename the package, or generate a separate Dev signing key.
+Stable and Dev are separate Android applications. They can be installed side by side and have separate app data. A Dev APK updates only a previously installed Dev APK signed with this same Dev key. It cannot replace or update the Stable application.
 
-The Dev build number is added to the current Stable versionCode. This makes each Dev build newer than the Stable baseline while ensuring the next patch Stable release can supersede the Dev series.
+The Dev build number is added to the current Stable versionCode. This keeps the Dev sequence ordered while the application ID remains separate from Stable.
 
-## Signing secrets
+## Dev signing secrets
 
-The Dev repository must contain the same four GitHub Actions secrets as the Stable repository:
+The Dev repository requires exactly two GitHub Actions secrets:
 
-- KIRIN_KEYSTORE_BASE64
-- KIRIN_KEYSTORE_PASSWORD
-- KIRIN_KEY_ALIAS
-- KIRIN_KEY_PASSWORD
+- `KIRIN_DEV_KEYSTORE_BASE64` — one-line Base64 encoding of the Dev JKS keystore.
+- `KIRIN_DEV_KEYSTORE_PASSWORD` — the keystore password; the workflow uses the same value as the key password.
 
-The release workflow independently verifies that the Dev signing certificate matches the latest published Stable APK. Missing secrets or a certificate mismatch must stop publication.
+The key alias is fixed as `kirindl-dev` inside the workflow. Do not add separate alias or key-password secrets.
+
+The Dev workflow verifies every APK signature and confirms that all ABI variants use the same Dev signing certificate. It does not download, depend on, or compare against the Stable signing certificate.
+
+Keep the JKS private. Never commit the keystore, its Base64 content, or the password to either repository.
 
 ## Workflow and assets
 
@@ -57,4 +59,4 @@ The release workflow independently verifies that the Dev signing certificate mat
 - Manual workflow dispatch, when used, always means Pre-release; it has no Stable/Pre-release selector.
 - Publish APKs and SHA-256 checksums directly to GitHub Releases.
 - Never upload APKs to Actions Artifacts.
-- Unit tests, package identity, version name/code and signing certificate checks must pass before publishing.
+- Unit tests, package identity, version name/code and all Dev signing checks must pass before publishing.
