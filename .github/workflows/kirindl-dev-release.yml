@@ -144,33 +144,31 @@ jobs:
           print(f"Android versionCode: {version_code}")
           print(f"Extended series enabled: {extended}")
 
-      - name: Prepare signing material (same secrets as Stable)
+      - name: Prepare Dev-only signing material
         shell: bash
         env:
-          KIRIN_KEYSTORE_BASE64: ${{ secrets.KIRIN_KEYSTORE_BASE64 }}
-          KIRIN_KEYSTORE_PASSWORD: ${{ secrets.KIRIN_KEYSTORE_PASSWORD }}
-          KIRIN_KEY_ALIAS: ${{ secrets.KIRIN_KEY_ALIAS }}
-          KIRIN_KEY_PASSWORD: ${{ secrets.KIRIN_KEY_PASSWORD }}
+          KIRIN_DEV_KEYSTORE_BASE64: ${{ secrets.KIRIN_DEV_KEYSTORE_BASE64 }}
+          KIRIN_DEV_KEYSTORE_PASSWORD: ${{ secrets.KIRIN_DEV_KEYSTORE_PASSWORD }}
         run: |
           set -euo pipefail
-          for name in KIRIN_KEYSTORE_BASE64 KIRIN_KEYSTORE_PASSWORD KIRIN_KEY_ALIAS KIRIN_KEY_PASSWORD; do
+          for name in KIRIN_DEV_KEYSTORE_BASE64 KIRIN_DEV_KEYSTORE_PASSWORD; do
             if [[ -z "${!name:-}" ]]; then
-              echo "::error::$name is missing. Copy the exact Stable repository secret into KirinDL-Dev."
+              echo "::error::$name is missing. Add the two Dev signing secrets to KirinDL-Dev."
               exit 1
             fi
           done
 
-          printf '%s' "$KIRIN_KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/kirin-release.jks"
-          chmod 600 "$GITHUB_WORKSPACE/kirin-release.jks"
-          printf 'keyAlias=%s\nkeyPassword=%s\nstoreFile=../kirin-release.jks\nstorePassword=%s\n' \
-            "$KIRIN_KEY_ALIAS" "$KIRIN_KEY_PASSWORD" "$KIRIN_KEYSTORE_PASSWORD" \
+          printf '%s' "$KIRIN_DEV_KEYSTORE_BASE64" | base64 --decode > "$GITHUB_WORKSPACE/kirin-dev-release.jks"
+          chmod 600 "$GITHUB_WORKSPACE/kirin-dev-release.jks"
+          printf 'keyAlias=kirindl-dev\nkeyPassword=%s\nstoreFile=../kirin-dev-release.jks\nstorePassword=%s\n' \
+            "$KIRIN_DEV_KEYSTORE_PASSWORD" "$KIRIN_DEV_KEYSTORE_PASSWORD" \
             > "$GITHUB_WORKSPACE/keystore.properties"
 
           keytool -list \
-            -keystore "$GITHUB_WORKSPACE/kirin-release.jks" \
-            -storepass "$KIRIN_KEYSTORE_PASSWORD" \
-            -alias "$KIRIN_KEY_ALIAS" >/dev/null
-          echo "Signing keystore is readable."
+            -keystore "$GITHUB_WORKSPACE/kirin-dev-release.jks" \
+            -storepass "$KIRIN_DEV_KEYSTORE_PASSWORD" \
+            -alias "kirindl-dev" >/dev/null
+          echo "Dev signing keystore and fixed alias are valid."
 
       - name: Run Release unit tests
         run: |
@@ -187,13 +185,12 @@ jobs:
             "-PkirinPrereleaseSuffix=$DEV_SUFFIX" \
             --stacktrace --no-daemon --no-configuration-cache
 
-      - name: Verify package, version, signature and Stable compatibility
+      - name: Verify package, version and Dev signature
         id: verify
         shell: bash
         env:
           DEV_VERSION: ${{ steps.version.outputs.version_name }}
           DEV_NUMBER: ${{ steps.version.outputs.dev_number }}
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           APK_DIR="app/build/outputs/apk/generic/prerelease"
@@ -209,6 +206,7 @@ jobs:
             "KirinDL-$DEV_VERSION-x86_64.apk"
           )
 
+          EXPECTED_DEV_CERT=""
           for name in "${REQUIRED_APKS[@]}"; do
             apk="$APK_DIR/$name"
             [[ -s "$apk" ]] || {
@@ -220,42 +218,33 @@ jobs:
             package_id="$(printf '%s\n' "$badging" | sed -n "s/package: name='\\([^']*\\)'.*/\\1/p" | head -n 1)"
             version_name="$(printf '%s\n' "$badging" | sed -n "s/.*versionName='\\([^']*\\)'.*/\\1/p" | head -n 1)"
 
-            [[ "$package_id" == "com.kirin.downloader" ]] || {
-              echo "::error::Wrong package id in $name: $package_id"
+            [[ "$package_id" == "com.kirin.downloader.dev" ]] || {
+              echo "::error::Wrong Dev package id in $name: $package_id"
               exit 1
             }
             [[ "$version_name" == "$DEV_VERSION" ]] || {
               echo "::error::Wrong versionName in $name: $version_name (expected $DEV_VERSION)"
               exit 1
             }
+
             "$APKSIGNER" verify --verbose "$apk"
+            dev_cert="$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/.*Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
+            [[ -n "$dev_cert" ]] || {
+              echo "::error::Unable to read Dev signing certificate for $name"
+              exit 1
+            }
+
+            if [[ -z "$EXPECTED_DEV_CERT" ]]; then
+              EXPECTED_DEV_CERT="$dev_cert"
+            elif [[ "$dev_cert" != "$EXPECTED_DEV_CERT" ]]; then
+              echo "::error::Dev APK variants do not share the same signing certificate."
+              exit 1
+            fi
           done
 
-          mkdir -p "$RUNNER_TEMP/stable-release"
-          gh release download --repo Lanzkila/KirinDL \
-            --pattern '*universal.apk' \
-            --dir "$RUNNER_TEMP/stable-release"
-          stable_apk="$(find "$RUNNER_TEMP/stable-release" -maxdepth 1 -type f -name '*universal.apk' | head -n 1)"
-          [[ -n "$stable_apk" ]] || {
-            echo "::error::Could not find the latest Stable Universal APK."
-            exit 1
-          }
-
-          stable_cert="$("$APKSIGNER" verify --print-certs "$stable_apk" | sed -n 's/.*Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
-          dev_cert="$("$APKSIGNER" verify --print-certs "$APK_DIR/KirinDL-$DEV_VERSION-universal.apk" | sed -n 's/.*Signer #1 certificate SHA-256 digest: //p' | head -n 1)"
-
-          [[ -n "$stable_cert" && -n "$dev_cert" ]] || {
-            echo "::error::Unable to read signing certificate digest."
-            exit 1
-          }
-          [[ "$stable_cert" == "$dev_cert" ]] || {
-            echo "::error::Dev signing certificate does not match Stable. Publication blocked."
-            exit 1
-          }
-
-          echo "Verified package identity: com.kirin.downloader"
+          echo "Verified package identity: com.kirin.downloader.dev"
           echo "Verified Dev version: $DEV_VERSION (sequence $DEV_NUMBER)"
-          echo "Verified Dev certificate matches the latest Stable APK."
+          echo "Verified all Dev APK variants use the same Dev-only signing certificate."
 
           (
             cd "$APK_DIR"
@@ -317,8 +306,8 @@ jobs:
               "",
               "## Compatibility checks",
               "",
-              "- Package ID verified as com.kirin.downloader.",
-              "- Signing certificate verified against the latest Stable APK.",
+              "- Package ID verified as com.kirin.downloader.dev.",
+              "- Dev signing certificate verified across all ABI APK variants.",
               "- Release unit tests passed before publication.",
               "- SHA-256 checksums are attached.",
               "- This is a Pre-release; it does not replace the Stable release.",
@@ -350,5 +339,5 @@ jobs:
         if: always()
         shell: bash
         run: |
-          rm -f "$GITHUB_WORKSPACE/kirin-release.jks"
+          rm -f "$GITHUB_WORKSPACE/kirin-dev-release.jks"
           rm -f "$GITHUB_WORKSPACE/keystore.properties"
